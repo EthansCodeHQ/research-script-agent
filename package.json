@@ -1,0 +1,23 @@
+{
+  "name": "research-script-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lightweight CLI that researches a topic, drafts a short spoken script with Gemini, and appends the row to Google Sheets.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test \"dist/tests/**/*.test.js\"",
+    "run": "tsc && node --enable-source-maps dist/src/cli.js"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.3",
+    "typescript": "^5.9.3"
+  }
+}
