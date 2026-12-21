@@ -1,0 +1,510 @@
+{
+  "name": "Research script approval",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 80]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "research-script",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "research-script",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Research script webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const current = $input.first().json;\nconst raw = current.topic ?? (current.body && current.body.topic) ?? \"graphics cards\";\nconst topic = String(raw).trim();\nif (!topic) {\n  throw new Error(\"A topic is required.\");\n}\nif (topic.length > 120) {\n  throw new Error(\"Topic is longer than 120 characters.\");\n}\nif (/[\\u0000-\\u001F\\u007F`$;&|><\\\\\"'\\n\\r]/.test(topic)) {\n  throw new Error(\"Topic contains a character that is not allowed.\");\n}\nreturn [{\n  json: {\n    topic,\n    spreadsheetId: \"YOUR_GOOGLE_SHEETS_ID\",\n    sheetTab: \"Sheet1\",\n  },\n}];"
+      },
+      "id": "resolve-topic",
+      "name": "Resolve Topic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 180]
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "topic",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "topic.txt"
+        }
+      },
+      "id": "topic-to-file",
+      "name": "Topic to File",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [700, 180]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": ".n8n-topic",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "write-topic-file",
+      "name": "Write Topic File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [880, 180]
+    },
+    {
+      "parameters": {
+        "command": "node n8n/run-cli.mjs"
+      },
+      "id": "run-research-script",
+      "name": "Run Research Script",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1060, 180]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first().json;\nif (typeof item.exitCode === \"number\" && item.exitCode !== 0) {\n  throw new Error(\"CLI exited with code \" + item.exitCode + \". \" + String(item.stderr || \"\").slice(0, 500));\n}\nconst stdout = typeof item.stdout === \"string\" ? item.stdout : \"\";\nconst start = stdout.indexOf(\"{\");\nconst end = stdout.lastIndexOf(\"}\");\nif (start < 0 || end <= start) {\n  throw new Error(\"CLI did not print a JSON object.\");\n}\nconst row = JSON.parse(stdout.slice(start, end + 1));\nconst topic = $(\"Resolve Topic\").first().json;\nreturn [{\n  json: {\n    ...row,\n    spreadsheetId: topic.spreadsheetId,\n    sheetTab: topic.sheetTab,\n  },\n}];"
+      },
+      "id": "parse-script-json",
+      "name": "Parse Script JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 180]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "status-pending-approval",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "PENDING_APPROVAL",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "pending-approval",
+      "name": "Pending Approval?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1360, 180]
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Approve this script",
+        "formDescription": "={{ 'Topic: ' + $('Parse Script JSON').first().json.topic + '\\n\\nHook: ' + $('Parse Script JSON').first().json.hook + '\\n\\nQA: ' + $('Parse Script JSON').first().json.qaNotes }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  { "option": "Approve" },
+                  { "option": "Reject" }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Notes",
+              "fieldType": "textarea",
+              "requiredField": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "human-approval",
+      "name": "Human Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1640, 40]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "decision-approve",
+              "leftValue": "={{ $json.Decision }}",
+              "rightValue": "Approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "approved-decision",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1920, 40]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Parse Script JSON').first().json.spreadsheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Parse Script JSON').first().json.sheetTab }}"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $('Parse Script JSON').first().json.runId }}",
+            "status": "={{ 'APPROVED' }}"
+          },
+          "matchingColumns": ["runId"],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "mark-approved",
+      "name": "Mark Approved",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2200, -40],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Parse Script JSON').first().json.spreadsheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Parse Script JSON').first().json.sheetTab }}"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $('Parse Script JSON').first().json.runId }}",
+            "status": "={{ 'REJECTED' }}"
+          },
+          "matchingColumns": ["runId"],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "mark-rejected",
+      "name": "Mark Rejected",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2200, 160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "status-qa-failed",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "QA_FAILED",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "qa-failed-check",
+      "name": "QA Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1640, 340]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "qa-failed-outcome",
+              "name": "outcome",
+              "value": "QA failed. The sheet row stays QA_FAILED and is not sent for approval.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "qa-failed-stop",
+      "name": "QA Failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1920, 260]
+    },
+    {
+      "parameters": {},
+      "id": "unexpected-status",
+      "name": "Unexpected Status",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1920, 460]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Resolve Topic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Resolve Topic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Topic": {
+      "main": [
+        [
+          {
+            "node": "Topic to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic to File": {
+      "main": [
+        [
+          {
+            "node": "Write Topic File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Topic File": {
+      "main": [
+        [
+          {
+            "node": "Run Research Script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Research Script": {
+      "main": [
+        [
+          {
+            "node": "Parse Script JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Script JSON": {
+      "main": [
+        [
+          {
+            "node": "Pending Approval?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending Approval?": {
+      "main": [
+        [
+          {
+            "node": "Human Approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "QA Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Approval": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Mark Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA Failed?": {
+      "main": [
+        [
+          {
+            "node": "QA Failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unexpected Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
